@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+
+# Build and test output
+dist/
+coverage/
+.nyc_output/
+
+# Runtime data (contains user-uploaded files and metadata)
+shared/
+.tmp/
+.device-names.csv
+
+# Environment configuration and secrets
+.env
+.env.*
+!/.env.example
+
+# TLS certificates and private keys
+.certs/
+*.pem
+*.key
+*.crt
+
+# Logs and temporary files
+*.log
+*.tmp
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Local archives and device assets
+*.zip
+device-pictures/*
+!device-pictures/README.txt
