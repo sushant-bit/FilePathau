@@ -1,5 +1,6 @@
 import express from 'express';
 import multer from 'multer';
+import { rateLimit } from 'express-rate-limit';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,7 +10,13 @@ const HOUR = 60 * 60 * 1000;
 const GB = 1024 ** 3;
 
 function safeName(original) {
-  let clean = path.basename(original).replace(/[<>:"/\\|?*\p{Cc}]/gu, '_').replace(/^\.+|[. ]+$/g, '');
+  const base = path.basename(original).replace(/[<>:"/\\|?*\p{Cc}]/gu, '_');
+  // Trim with loops: a regex for trailing dots and spaces can be made very slow by a crafted name.
+  let start = 0;
+  let end = base.length;
+  while (base[start] === '.') start++;
+  while (end > start && (base[end - 1] === '.' || base[end - 1] === ' ')) end--;
+  let clean = base.slice(start, end);
   if (/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(clean)) clean = `_${clean}`;
   const { name, ext } = path.parse(clean || 'file');
   return { name: name.slice(0, 60), ext: ext.slice(0, 16) };
@@ -54,6 +61,9 @@ export function createApp({ dir, pin, webRoot, maxBytes = 4 * GB, quota = 20 * G
     next();
   });
   app.use(express.json({ limit: '1kb' }));
+
+  // Caps requests that read or delete files. Generous enough for a page full of previews.
+  const fileLimit = rateLimit({ windowMs: 60_000, limit: 1000, standardHeaders: 'draft-8', legacyHeaders: false });
 
   app.get('/api/health', (req, res) => res.json({ ok: true }));
 
@@ -126,7 +136,7 @@ export function createApp({ dir, pin, webRoot, maxBytes = 4 * GB, quota = 20 * G
     res.json({ you: nameOf(req, req.headers['x-device-model']), pc: pcName || 'Windows PC' });
   });
 
-  app.get('/api/picture', (req, res) => {
+  app.get('/api/picture', fileLimit, (req, res) => {
     const file = pictures && findPicture(pictures, String(req.query.name ?? ''));
     if (!file) return res.sendStatus(404);
     res.sendFile(path.resolve(file), { dotfiles: 'allow' });
@@ -198,19 +208,21 @@ export function createApp({ dir, pin, webRoot, maxBytes = 4 * GB, quota = 20 * G
     res.status(201).json({ saved });
   });
 
-  // Only names that are really in the list can be downloaded or deleted.
+  // Paths are built from the name found on disk, never from the text in the request.
   app.param('name', (req, res, next, name) => {
-    if (!listFiles().some((f) => f.name === name)) return res.sendStatus(404);
+    const found = listFiles().find((f) => f.name === name);
+    if (!found) return res.sendStatus(404);
+    res.locals.file = found.name;
     next();
   });
 
-  app.get('/api/files/:name', (req, res) => {
-    res.download(path.resolve(dir, req.params.name), req.params.name, { dotfiles: 'allow' });
+  app.get('/api/files/:name', fileLimit, (req, res) => {
+    res.download(path.resolve(dir, res.locals.file), res.locals.file, { dotfiles: 'allow' });
   });
 
-  app.delete('/api/files/:name', (req, res) => {
-    fs.unlinkSync(path.join(dir, req.params.name));
-    meta.delete(req.params.name);
+  app.delete('/api/files/:name', fileLimit, (req, res) => {
+    fs.unlinkSync(path.join(dir, res.locals.file));
+    meta.delete(res.locals.file);
     saveMeta();
     res.sendStatus(204);
   });
