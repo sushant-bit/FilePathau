@@ -104,3 +104,19 @@ test('a phone sees nothing until the PC accepts it', async (t) => {
   await answer(false);
   assert.equal((await fetch(`${base}/files`, { headers: phone })).status, 403);
 });
+
+test('cleans unsafe names and refuses paths outside the shared folder', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'filepathau-'));
+  const server = createApp({ dir, pin: '12345678', isHost: () => true }).listen(0);
+  t.after(() => server.close());
+  const base = `http://localhost:${server.address().port}/api`;
+  const login = await fetch(`${base}/login`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"pin":"12345678"}',
+  });
+  const headers = { cookie: login.headers.get('set-cookie').split(';')[0] };
+  const body = new FormData();
+  body.append('files', new Blob(['x']), '..notes.txt. . .');
+  const up = await (await fetch(`${base}/files`, { method: 'POST', headers, body })).json();
+  assert.deepEqual(up.saved, ['notes.txt']);
+  assert.equal((await fetch(`${base}/files/..%2F.meta.json`, { headers })).status, 404);
+});
